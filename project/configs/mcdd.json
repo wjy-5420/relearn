@@ -5,8 +5,8 @@
   "width": 32,
   "noise_sigma": 0.2,
   "manifold_weight": 1.0,
-  "batch_size": 1,
-  "epochs": 100,
+  "batch_size": 2,
+  "epochs": 50,
   "learning_rate": 0.0001,
   "weight_decay": 0.0001,
   "minimum_free_disk_gib": 20

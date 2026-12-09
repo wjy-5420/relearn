@@ -19,7 +19,7 @@
 | MCDD | Ubuntu 전용 환경 재검증 필요 | 공통 CSV 입력 어댑터, 공식 학습 코드 공개 대기 |
 | RT-DETRv2-S | 19/19 통과 | 학습기·평가 좌표 역변환 연결은 후속 작업 |
 | YOLO11s | 19/19 통과 | Custom Trainer 연결은 후속 작업 |
-| ECF-YOLOv7-tiny | 19/19 통과 | 선정 검증·학습기 연결은 후속 작업 |
+| ECF-YOLOv7-tiny | 448 GPU 학습 1스텝 통과 | [47클래스 진단 실행](ECF_YOLOV7_TINY_REAL_IAD.md) 준비. 독립 평가용 정상 박스 승인 대기 |
 
 ## CSV 수신 후 연결
 

@@ -43,7 +43,7 @@ Ultralytics 8.3.40으로 버전을 고정하고 uint8 이미지·cls·bboxes·ba
 [공식 저장소](https://github.com/dbacea/ecf-yolov7-tiny)의 YOLOv7 학습 tuple을 따릅니다.
 [원 논문](https://openaccess.thecvf.com/content/WACV2025/html/Bacea_ECF-YOLOv7-Tiny_Improving_Feature_Fusion_and_the_Receptive_Field_for_Lightweight_WACV_2025_paper.html)은
 WACV 2025 학회 논문으로, 계획서의 ‘Q1 저널’ 조건과 일치하지 않습니다. 후보 상태를 유지하고
-선정 조건을 통과한 것으로 표시하지 않습니다. 448 학습·가중치·141클래스·Custom Loader 연결은 다음 단계입니다.
+448·47클래스 공통 로더 연결과 실제 GPU 단일 학습 스텝을 확인했습니다. [실행 방법과 진단 평가 범위](ECF_YOLOV7_TINY_REAL_IAD.md)
 
 ## 공통 후속 검증
 
