@@ -26,7 +26,7 @@
 
 길이와 간선은 디코더 실행 순서다. 448의 Hilbert 순회는 각각 32/64/128 격자에서 유효 좌표만 추린다. 잘린 격자에서 모든 좌표가 정확히 한 번 나타나며 양방향 순열은 원래 좌표에 복원된다. 각 격자에 Manhattan 거리 1을 넘는 전환이 5개 있고 최대 거리는 각각 7, 15, 31이다. 이 경계 동작은 CPU 인덱스에서 확인했다.
 
-로컬 분기는 9개 이웃 방향의 마스크된 점수를 사용하므로 점수 공간은 `O(9HW)`다. 112×112의 FP32 점수 버퍼 한 개는 약 0.43 MiB이며, 전체 쌍 조합은 약 600 MiB다. 채널별 값·그래디언트와 SSM 중간 텐서, 백본 활성화는 이 수치에 포함되지 않는다. CUDA 피크는 아직 측정하지 않았다.
+로컬 분기는 9개 이웃 방향의 마스크된 점수를 사용하므로 점수 공간은 `O(9HW)`다. 112×112의 FP32 점수 버퍼 한 개는 약 0.43 MiB이며, 전체 쌍 조합은 약 600 MiB다. 채널별 값·그래디언트와 SSM 중간 텐서, 백본 활성화는 이 수치에 포함되지 않는다. CUDA 실측 피크는 아래 GPU 검증 기록을 참조한다.
 
 ## CPU에서 검증한 범위
 
@@ -38,18 +38,34 @@ OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1 \
   .venv/bin/python -m pytest -q tests/test_mcdd.py
 ```
 
-## 현재 GPU 작업 종료 후 검증할 명령
+## RTX 3070의 실제 448 검증
 
-지원하는 로컬 torchvision ResNet-34 ImageNet state dict를 준비하고, 아래 경로를 해당 파일로 바꾼다. 이 실행기는 가중치를 자동 다운로드하지 않는다. 분기에는 PyTorch 연산만 사용하므로 Mamba 확장이나 휠을 설치할 필요가 없다. 향후 별도 Mamba backend를 선택할 경우에는 격리 환경에서 해당 CUDA 연산의 forward/backward를 먼저 검증한다.
+공식 torchvision ResNet-34 ImageNet state dict를 사용했다. 이 작업 폴더에서는 Git 제외 경로 `workspace/inputs/weights/resnet34-b627a593.pth`에 보관하고 SHA-256 `b627a593bcbe140c234610266fe4f8ae95ea42fc881d091c9b6052e6b1d0590f`를 확인했다. 이 실행기는 가중치를 자동 다운로드하지 않는다. 분기에는 PyTorch 연산만 사용하므로 Mamba 확장이나 휠을 설치할 필요가 없다. 향후 별도 Mamba backend를 선택할 경우에는 격리 환경에서 해당 CUDA 연산의 forward/backward를 먼저 검증한다.
 
 ```bash
 cd /path/to/relearn
 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1 \
   .venv/bin/python project/scripts/train_mcdd.py smoke \
   --config project/configs/mcdd.json --device cuda \
-  --encoder-weights /path/to/resnet34-imagenet-state-dict.pth
+  --data-root /path/to/MV/dataset \
+  --encoder-weights workspace/inputs/weights/resnet34-b627a593.pth
 ```
 
-이 명령은 실제 448 Train 이미지 한 장의 loss·backward·optimizer step, 실제 Validation 한 장의 특징 크기·Hilbert 길이·원본 복원과 CUDA 할당/예약 피크를 `workspace/mcdd_runs/<id>/smoke.json`에 남긴다. 오류 시 Recorder의 상태·근거를 확인한다. 448에서 문제가 나면 원인을 기록하고 해상도를 유지한다.
+실제 Train 정상 제품 한 장, batch 1, FP32에서 forward, loss, backward, AdamW 업데이트 한 번을 검증했다. 총 loss는 3.749205, 복원 loss 3.055978, manifold loss 0.693227이다. 피크 VRAM은 PyTorch 할당 150.36 MiB, 예약 164.00 MiB다. 정상·불량 Validation 각 한 장의 448×448 score map이 각각 1024×1024 원본 좌표로 복원됐고 전 영역의 값이 유한했다. 두 실제 표본은 정사각형이며, 비정사각형 입력의 패딩 제외는 합성 CPU 테스트에서 별도로 검증했다. 실제 백본 및 복원 특징 맵은 64×112×112, 128×56×56, 256×28×28이고, CHAB 기저는 32×14×14다. CUDA에서 사용한 디코더 Hilbert 길이는 784, 3,136, 12,544였다.
 
-`train`과 `evaluate` 진입점은 구현했으나 이번 점검에서 실행하지 않았다. 학습은 MV 디스크 검사와 최신/Validation 최고 체크포인트 보존을 적용하며 재개는 `--resume`으로 명시한다. Validation의 임시 맵은 정상 또는 실패 종료에서 정리한다. `evaluate --split test`는 체크포인트 SHA-256 및 Validation ID에 묶인 Threshold bundle을 요구한다. 지금은 전체 학습이나 Test 명령을 실행하지 않는다.
+`workspace/mcdd_runs/run_20261201T011032_1a8f4d607fdf4b8ca19cccbc1f7f15b6/smoke.json`에 결과가 있다. 첫 실행은 공통 Train 어댑터 배치에서 평가용 `records` 키를 기대해 `KeyError`로 종료됐다. 기존 Train 배치의 `path`로 원본 레코드를 확인하도록 수정한 뒤 통과했다. 448 해상도를 유지했다.
+
+## 전체 학습 명령
+
+기존 선정 CSV와 joined CSV에서 분할·라벨·원본 경로가 일치하는지 확인했다. Train은 10품목 각 1,050장으로 총 10,500장이고 Validation은 4,500장이다. Train과 Validation의 이미지 및 참조 마스크 파일 누락은 0건이다. GPU 단일 배치와 Validation 표본 2장까지만 실행했다.
+
+```bash
+cd /path/to/relearn
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1 \
+  .venv/bin/python project/scripts/train_mcdd.py train \
+  --config project/configs/mcdd.json --device cuda \
+  --data-root /path/to/MV/dataset \
+  --encoder-weights workspace/inputs/weights/resnet34-b627a593.pth
+```
+
+기본 설정은 batch 2, 50에포크다. `smoke` 검증은 batch 1을 사용한다. MV 디스크 검사, 최신·Validation 최고 체크포인트 보존, 검증 임시 맵 정리 정책이 적용된다. 재개는 `--resume`으로 명시한다. `evaluate --split test`는 체크포인트 SHA-256 및 Validation ID에 묶인 Threshold bundle을 요구한다. 전체 학습, 전체 Validation 지표 계산, Test 평가는 이번에 실행하지 않았다.

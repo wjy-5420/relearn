@@ -220,8 +220,11 @@ def run(args):
     storage = {"minimum_free_disk_gib": config["minimum_free_disk_gib"]}
     output = args.output.resolve()
     require_training_space(output, storage, "startup")
-    weights_option = args.encoder_weights or config["encoder_weights"]
-    weights = path.parent / weights_option if weights_option else None
+    weights = args.encoder_weights
+    if weights is None and config["encoder_weights"]:
+        weights = path.parent / config["encoder_weights"]
+    if weights is not None:
+        weights = weights.resolve()
     if args.resume is not None and args.action != "train":
         raise ValueError("--resume requires the train action")
     if args.action in ("smoke", "train") and args.resume is None and (weights is None or not weights.is_file()):
@@ -264,7 +267,8 @@ def run(args):
 
     optimizer = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad),
                                   lr=config["learning_rate"], weight_decay=config["weight_decay"])
-    train = build_loader("mcdd", manifest, "train", config["batch_size"], args.workers)
+    batch_size = 1 if args.action == "smoke" else config["batch_size"]
+    train = build_loader("mcdd", manifest, "train", batch_size, args.workers)
     validation = evaluation_loader(manifest, "val", args.workers)
     registry_entry = {"official_repo": REPO, "official_commit": COMMIT, "model_family": "anomaly"}
     initial_checkpoint = args.resume or weights
@@ -279,7 +283,7 @@ def run(args):
         split_version=COHORT.stem, crop_policy_version="full_original_letterbox_448",
         model_adapter_version=contracts.file_sha256(ROOT / "src/relearn/adapters/mcdd.py"),
         implementation_sha256=contracts.file_sha256(ROOT / "src/relearn/models/mcdd.py"),
-        seed=seed, device=str(device), batch_size=config["batch_size"],
+        seed=seed, device=str(device), batch_size=batch_size,
         epochs=1 if args.action == "smoke" else config["epochs"], optimizer="AdamW", scheduler=None,
         learning_rate=config["learning_rate"], weight_decay=config["weight_decay"],
         input_resolution=[448, 448], normalization="ImageNet",
@@ -294,28 +298,41 @@ def run(args):
     print(f"Run directory: {recorder.path}", flush=True)
     with recorded_training(recorder):
         if args.action == "smoke":
-            if config["batch_size"] != 1:
-                raise ValueError("MCDD smoke requires batch size 1")
             if device.type == "cuda":
                 torch.cuda.reset_peak_memory_stats(device)
-            loss = train_step(model, next(iter(train)), optimizer, device)
+            train_batch = next(iter(train))
+            train_path, = train_batch["path"]
+            train_record = next(record for record in train.dataset.source.records
+                                if str(record.image_path) == train_path)
+            if train_record.product_label != 0:
+                raise ValueError("MCDD Train smoke must use a normal product")
+            loss = train_step(model, train_batch, optimizer, device)
             if not optimizer.state:
                 raise RuntimeError("AdamW did not complete an optimizer update")
             require_training_space(recorder.path, storage, "validation smoke")
-            batch = next(iter(validation))
-            record, = batch["records"]
-            geometry, = batch["geometry"]
+            samples = validation.dataset
+            records = samples.adapter.source.records
+            indices = [next(i for i, record in enumerate(records)
+                            if record.image_label == label and (not label or record.mask_path))
+                       for label in (0, 1)]
+            checked = []
             model.eval()
             with torch.inference_mode():
-                image = batch["image"].to(device)
-                features, reconstructed, base = model(image)
-                score_map = model.score_maps((features, reconstructed, base), image.shape[-2:])[0].cpu().numpy()
-            sample, score = restore_inputs(score_map, record, geometry)
-            restored = restore_anomaly_prediction(sample, score=score, score_map=score_map)["score_map"]
-            if restored.shape != sample["original_size"] or not np.isfinite(restored).all():
-                raise ValueError("Invalid restored Validation score map")
-            result = dict(loss, optimizer_updated=True, image_id=record.image_id, input_shape=list(score_map.shape),
-                          restored_shape=list(restored.shape), score=score,
+                for index in indices:
+                    image, record, geometry = samples[index]
+                    image = image.unsqueeze(0).to(device)
+                    features, reconstructed, base = model(image)
+                    score_map = model.score_maps((features, reconstructed, base), image.shape[-2:])[0].cpu().numpy()
+                    sample, score = restore_inputs(score_map, record, geometry)
+                    restored = restore_anomaly_prediction(sample, score=score, score_map=score_map)
+                    values = restored["score_map"]
+                    if values.shape != sample["original_size"] or not np.isfinite(values).all() or not restored["observed"].all():
+                        raise ValueError("Invalid restored Validation score map")
+                    checked.append(dict(image_id=record.image_id, image_label=record.image_label, score=score,
+                                        map_shape=list(score_map.shape), restored_shape=list(values.shape)))
+            result = dict(loss, optimizer_updated=True, train_image_id=train_record.image_id,
+                          train_images=len(train.dataset), validation_images=len(validation.dataset),
+                          validation_samples=checked,
                           feature_shapes=[list(value.shape) for value in features],
                           reconstructed_shapes=[list(value.shape) for value in reconstructed],
                           bottleneck_shape=list(base.shape),

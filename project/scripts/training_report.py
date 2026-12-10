@@ -8,25 +8,26 @@ from relearn.adapters import build_loader
 from relearn.data import Manifest
 
 
-def anomaly_metrics(name, model, loader, device, thresholds, validation, detailed):
-    if name == "dinomaly_small":
-        from utils import cal_anomaly_maps
+def anomaly_view_maps(name, model, batch, device):
+    if name == "hvq_trans":
+        outputs = model({"image": batch["image"].to(device), "clslabel": batch["clslabel"]})
+        return outputs["pred"], outputs["loss"].mean()
+    from utils import cal_anomaly_maps
 
+    images = batch[0].to(device)
+    encoded, decoded = model(images)
+    maps, _ = cal_anomaly_maps(encoded, decoded, images.shape[-1])
+    loss = torch.stack([1 - torch.nn.functional.cosine_similarity(a.flatten(1), b.flatten(1)).mean()
+                        for a, b in zip(encoded, decoded, strict=True)]).mean()
+    return maps, loss
+
+
+def anomaly_metrics(name, model, loader, device, thresholds, validation, detailed):
     image_scores = []
     loss_total = 0.0
     pixel = PixelMetrics() if detailed else None
     for batch in loader:
-        if name == "hvq_trans":
-            inputs = {"image": batch["image"].to(device), "clslabel": batch["clslabel"]}
-            outputs = model(inputs)
-            maps = outputs["pred"]
-            loss = outputs["loss"].mean()
-        else:
-            images = batch[0].to(device)
-            encoded, decoded = model(images)
-            maps, _ = cal_anomaly_maps(encoded, decoded, images.shape[-1])
-            loss = torch.stack([1 - torch.nn.functional.cosine_similarity(a.flatten(1), b.flatten(1)).mean()
-                                for a, b in zip(encoded, decoded, strict=True)]).mean()
+        maps, loss = anomaly_view_maps(name, model, batch, device)
         loss_total += float(loss) * len(maps)
         if pixel is not None:
             masks = batch["mask"] if name == "hvq_trans" else batch[1]

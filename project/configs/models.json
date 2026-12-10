@@ -78,7 +78,8 @@
     "torchvision": "0.12.0",
     "requirements": "project/environments/ecf_yolov7_tiny.txt",
     "adapter": "uint8 image, labels[N,6], path, shapes",
-    "model_integration": "pending_selection_and_trainer_injection",
+    "model_integration": "common_448_fp32_ota_diagnostic_smoke_passed",
+    "common_env_verified": {"python": "3.12", "torch": "2.5.1+cu124", "torchvision": "0.20.1+cu124"},
     "notes": "공식 논문은 WACV 2025 학회 논문으로 Q1 저널 조건과 불일치. 후보 슬롯 유지, 선정 확정하지 않음."
   }
 }
